@@ -11,6 +11,7 @@ use crate::theme::{Tokens, regular, semibold};
 pub(crate) mod board_picker;
 pub mod colorpicker;
 pub mod field_math;
+pub mod field_wheel;
 pub mod font_preview;
 pub mod style_picker;
 
@@ -494,7 +495,9 @@ fn number_field_impl(
     // The keyboard is on the field (also in a window that isn't in front: keys reach one only
     // through the control channel then).
     let on_field = ui.memory(|m| m.has_focus(field_resp.id));
-    // What ArrowUp or ArrowDown pressed this frame steps by (Shift: the big step).
+    let over = ui.rect_contains_pointer(rect);
+    // What ArrowUp or ArrowDown pressed this frame steps by (Shift: the big step), or the scroll
+    // wheel over the field when Preferences ask for it.
     let arrow_step = |ui: &Ui| {
         ui.input(|i| {
             i.events.iter().find_map(|e| match e {
@@ -505,6 +508,7 @@ fn number_field_impl(
                 _ => None,
             })
         })
+        .or_else(|| over.then(|| field_wheel::step(ui, id, key_step, key_big)).flatten())
     };
     // A relative edit of no single value goes to each layer's own.
     let set = |v: f64| Edit::All(FieldEdit::Set(v));
@@ -1636,6 +1640,26 @@ pub fn take_tab(ui: &Ui) -> Option<bool> {
     })?;
     ui.memory_mut(|m| m.move_focus(egui::FocusDirection::None));
     Some(back)
+}
+
+/// The width of a settings row's control column.
+pub const SETTING_CONTROL: f32 = 120.0;
+
+/// A row in a settings popover: its label on the left, as wide as the row leaves, and one control
+/// on the right, [`SETTING_CONTROL`] points wide (the sides swap in a mirrored window). Rows stack
+/// vertically; this is the horizontal part only.
+pub fn setting_row(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui)) {
+    let t = Tokens::get(ui.ctx());
+    let rtl = rtl(ui);
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::hover());
+    let control = Rect::from_min_size(pos2(rect.max.x - SETTING_CONTROL, rect.center().y - FIELD_H / 2.0), vec2(SETTING_CONTROL, FIELD_H));
+    let shown = elide_font(ui, label, (control.min.x - rect.min.x - 8.0).max(0.0), regular(11.0));
+    let (at, align) = if rtl { (rect.max.x, Align2::RIGHT_CENTER) } else { (rect.min.x, Align2::LEFT_CENTER) };
+    ui.painter().text(pos2(at, rect.center().y), align, shown, regular(11.0), t.text_secondary);
+    let control = flip_rect(rtl, rect, control);
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(control).layout(egui::Layout::left_to_right(egui::Align::Center)));
+    child.spacing_mut().item_spacing = vec2(8.0, 0.0);
+    add(&mut child);
 }
 
 /// A short secondary note (an empty list's hint) that wraps inside the panel's side padding.

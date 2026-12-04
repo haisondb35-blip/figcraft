@@ -27,20 +27,33 @@ impl FigApp {
         // screenshot admitted on the old file cannot accept pixels from the new one.
         self.observe_presentation();
         if let Ok(v) = &r {
-            self.note_snapping(id, v);
+            self.note_toggle(id, v);
+            self.note_skipped(id, v);
         }
         r
     }
 
-    /// Snap to pixel grid turned on or off says which at the bottom, as in Figma: its shortcut
-    /// (Shift+Cmd/Ctrl+') changes nothing on the canvas until the next drag.
-    fn note_snapping(&mut self, id: &str, result: &Value) {
+    /// Snap to pixel grid and Redraw layers while dragging turned on or off say which at the
+    /// bottom, as in Figma for the first: their shortcuts (Shift+Cmd/Ctrl+' and +D) change nothing
+    /// on the canvas until the next drag.
+    fn note_toggle(&mut self, id: &str, result: &Value) {
         let msg = match (id, result.get("on").and_then(Value::as_bool)) {
             ("view.snapPixel", Some(true)) => crate::i18n::tr("Snap to pixel grid on"),
             ("view.snapPixel", Some(false)) => crate::i18n::tr("Snap to pixel grid off"),
+            ("pref.liveDrag", Some(true)) => crate::i18n::tr("Redraw layers while dragging on"),
+            ("pref.liveDrag", Some(false)) => crate::i18n::tr("Redraw layers while dragging off: only the outline moves"),
             _ => return,
         };
         self.toast(msg);
+    }
+
+    /// Replace math with result says how many of the selected text layers weren't math and stayed
+    /// as they were.
+    fn note_skipped(&mut self, id: &str, result: &Value) {
+        let n = result.get("skipped").and_then(Value::as_array).map_or(0, Vec::len);
+        if id == "text.calculate" && n > 0 {
+            self.toast(crate::i18n::trn("{n} text layers aren't math and stayed as they were", n, &[]));
+        }
     }
 
     /// A programmatic command that changed the engine clipboard never wrote the system clipboard:
@@ -256,7 +269,9 @@ impl FigApp {
                         // The preview draws over the editor and must not stay behind the presenter.
                         tabs::pause_present(self);
                         self.ui.home = false;
-                        self.ui.preview = Some(present::Pane::new(start, &self.session));
+                        let mut pane = present::Pane::new(start, &self.session);
+                        pane.window = r.data.get("window").and_then(Value::as_bool).unwrap_or(false);
+                        self.ui.preview = Some(pane);
                     }
                 }
                 "preview.close" => self.ui.preview = None,
@@ -339,6 +354,11 @@ impl FigApp {
     /// recovery deadlines. It never reads UI input, so it must not scan events, run shortcuts or
     /// lay out anything.
     pub fn background_tick(&mut self, ctx: &egui::Context) {
+        // The agents link follows the launcher's switch and the agent settings without a restart.
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(agents) = self.agents.as_mut() {
+            agents.sync(&self.session.prefs.agents, &craft_ui::runtime::windows::WindowHost::of(ctx));
+        }
         crate::control::background(self, ctx);
         // What happened in a live session (the network woke us for it).
         if self.session.live_poll() {
@@ -346,6 +366,10 @@ impl FigApp {
                 self.toast(live::failure_text(&m));
             }
             self.background_done(ctx);
+        }
+        // A pass applies others' batches for a limited time: the rest come next frame.
+        if self.session.live_backlog() {
+            ctx.request_repaint();
         }
         // Files that arrived without a command (joined, recovered) take the kept View toggles too.
         self.session.apply_view_prefs();

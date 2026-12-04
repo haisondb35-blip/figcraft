@@ -2,8 +2,8 @@ use super::cycles::{contains_itself_error, would_contain_itself};
 use super::diff::{VALUE_FIELDS, binding_group, bindings_of, own_layers, shown_value};
 use super::sync::{insert_linked, sync_instance_depth};
 use super::{
-    Affine, BTreeMap, ChildLayout, DocError, Document, Node, NodeId, NodeKind, Value, default_instance_name, default_props, holds_content, is_slot,
-    slot_edited,
+    Affine, BTreeMap, ChildLayout, DocError, Document, Node, NodeId, NodeKind, Sizing, Value, default_instance_name, default_props, holds_content,
+    is_slot, slot_edited,
 };
 
 /// Create an instance of `component` under `parent` at `(x, y)` (parent space).
@@ -41,6 +41,8 @@ pub fn create_instance_at(doc: &mut Document, component: NodeId, parent: NodeId,
     root.interactions.clear();
     // So do the variable modes the main sets (see `Document::inherited_modes`).
     root.var_modes.clear();
+    // The instance is not the main the file's pasted layers were matched to.
+    root.drop_figma_identity();
     doc.insert(root, parent, index)?;
     sync_instance(doc, id);
     Ok(id)
@@ -82,6 +84,59 @@ pub fn copy_in_file(doc: &mut Document, id: NodeId, parent: NodeId, index: Optio
     let instance = create_instance_at(doc, id, parent, 0.0, 0.0, index)?;
     doc.get_mut(instance)?.transform = transform;
     Ok(instance)
+}
+
+/// After a copy within the file (`map`: each copied layer → its copy), each main component or
+/// component set copied among the layers becomes an instance of the main it was copied from (a
+/// set: of its default variant); a variant copied into a set stays a variant. Copied instances that
+/// showed those copies show the originals again. Returns each replaced copy with its instance.
+pub fn mains_to_instances(doc: &mut Document, map: &BTreeMap<NodeId, NodeId>) -> Result<Vec<(NodeId, NodeId)>, DocError> {
+    let mut replace: Vec<(NodeId, NodeId)> = Vec::new();
+    for (&orig, &copy) in map {
+        let (Some(o), Some(c)) = (doc.node(orig), doc.node(copy)) else { continue };
+        let in_set = c.parent.and_then(|p| doc.node(p)).is_some_and(|p| matches!(p.kind, NodeKind::ComponentSet { .. }));
+        let main = match (&o.kind, &c.kind) {
+            (NodeKind::Component { .. }, NodeKind::Component { .. }) if !in_set => Some(orig),
+            (NodeKind::ComponentSet { .. }, NodeKind::ComponentSet { .. }) => super::default_variant(doc, orig),
+            _ => None,
+        };
+        if let Some(m) = main {
+            replace.push((copy, m));
+        }
+    }
+    let copies: Vec<NodeId> = replace.iter().map(|(c, _)| *c).collect();
+    replace.retain(|(c, _)| !copies.iter().any(|a| a != c && doc.is_ancestor(*a, *c)));
+    let replaced = |d: &Document, i: NodeId| replace.iter().any(|(c, _)| d.is_ancestor(*c, i));
+    // Each layer of a copy about to go → its original, so instances of it can show the original.
+    let back: BTreeMap<NodeId, NodeId> = map.iter().filter(|(_, c)| replaced(doc, **c)).map(|(o, c)| (*c, *o)).collect();
+    let kept: Vec<NodeId> = map.values().copied().filter(|c| !replaced(doc, *c)).collect();
+    let mut relinked = Vec::new();
+    for copy in kept {
+        let Some(n) = doc.node_mut(copy) else { continue };
+        if let Some(s) = n.source.and_then(|s| back.get(&s)) {
+            n.source = Some(*s);
+        }
+        if let NodeKind::Instance { component, .. } = &mut n.kind
+            && let Some(o) = back.get(component)
+        {
+            *component = *o;
+            relinked.push(copy);
+        }
+    }
+    for i in relinked {
+        sync_instance(doc, i);
+    }
+    let mut out = Vec::new();
+    for (copy, main) in replace {
+        let n = doc.get(copy)?;
+        let (parent, transform) = (n.parent.ok_or(DocError::NoNode(copy))?, n.transform);
+        let index = doc.index_in_parent(copy);
+        doc.remove(copy)?;
+        let instance = create_instance_at(doc, main, parent, 0.0, 0.0, index)?;
+        doc.get_mut(instance)?.transform = transform;
+        out.push((copy, instance));
+    }
+    Ok(out)
 }
 
 /// Which part of the carried overrides to apply.
@@ -183,6 +238,7 @@ pub(crate) fn copy_group(from: &Node, to: &mut Node, g: &str) {
                 b.hanging_list = a.hanging_list;
                 b.max_lines = a.max_lines;
                 b.features = a.features.clone();
+                b.word_break = a.word_break;
                 b.wrap_style = a.wrap_style;
             }
             to.styles.text = from.styles.text.clone();
@@ -203,8 +259,18 @@ pub(crate) fn copy_group(from: &Node, to: &mut Node, g: &str) {
         "exports" => to.exports = from.exports.clone(),
         "interactions" => to.interactions = from.interactions.clone(),
         "size" => {
+            // An axis whose placed size differs from the main's stays Fixed. The rebuild has
+            // already given `to` the main's Hug, which would drop that size on the next layout.
+            let keep = |placed: f64, main: f64| (placed - main).abs() > 1e-6;
+            let (keep_w, keep_h) = (keep(from.width, to.width), keep(from.height, to.height));
             to.width = from.width;
             to.height = from.height;
+            if keep_w && from.child_layout.sizing_h == Sizing::Fixed {
+                to.child_layout.sizing_h = Sizing::Fixed;
+            }
+            if keep_h && from.child_layout.sizing_v == Sizing::Fixed {
+                to.child_layout.sizing_v = Sizing::Fixed;
+            }
             if let (NodeKind::Text(a), NodeKind::Text(b)) = (&from.kind, &mut to.kind) {
                 b.auto_resize = a.auto_resize;
             }
@@ -233,7 +299,7 @@ pub(crate) fn copy_group(from: &Node, to: &mut Node, g: &str) {
 /// Layer name paths below `root` ("Frame/Label", with `#n` for same-named siblings). With
 /// `src_names` (an instance's layers), layers are named after the main layer they mirror (renames
 /// don't break matching), and the content of slots holding the instance's own is left out.
-pub(super) fn path_map(doc: &Document, root: NodeId, src_names: bool) -> BTreeMap<NodeId, String> {
+pub(crate) fn path_map(doc: &Document, root: NodeId, src_names: bool) -> BTreeMap<NodeId, String> {
     let mut out = BTreeMap::new();
     let mut stack = vec![(root, String::new())];
     while let Some((id, prefix)) = stack.pop() {
@@ -314,11 +380,17 @@ pub(super) fn apply_prop(doc: &Document, n: &mut Node, field: &str, val: &Value)
 /// Rebuild instance `inst` from its main component, keeping ids, overrides and the content of its
 /// slots. An instance whose main component was deleted keeps its layers as they are.
 pub fn sync_instance(doc: &mut Document, inst: NodeId) {
+    sync_instance_from(doc, inst, None);
+}
+
+/// [`sync_instance`], with `before` the document before this edit so a nested instance that still
+/// has its main's previous size follows the main instead of keeping that size.
+pub(super) fn sync_instance_from(doc: &mut Document, inst: NodeId, before: Option<&Document>) {
     // Layers the rebuild leaves as they were keep their shared snapshot (and aren't edits).
     let old: Vec<(std::sync::Arc<Node>, bool)> =
         doc.subtree(inst).into_iter().filter_map(|i| doc.node_arc(i).map(|a| (a.clone(), doc.dirty().contains(&i)))).collect();
     let kept = slot_content(doc, inst);
-    sync_instance_depth(doc, inst, 0, BTreeMap::new());
+    sync_instance_depth(doc, inst, 0, BTreeMap::new(), before);
     restore_slot_content(doc, kept);
     for (a, was_dirty) in old {
         doc.keep_if_unchanged(a, was_dirty);

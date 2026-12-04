@@ -69,6 +69,24 @@ pub fn missing(doc: &Document) -> Vec<Missing> {
         .collect()
 }
 
+/// What to tell a script that set `family` when no installed or built-in font provides it (#2935):
+/// its text draws in a fallback font, and where to get the font, if the font store has it. `None`
+/// while the installed fonts aren't indexed yet, so an installed family never counts as missing.
+pub fn missing_warning(family: &str) -> Option<String> {
+    let family = family.trim();
+    if family.is_empty() || figcraft_text::has_family(family) || !figcraft_text::installed_fonts_known() {
+        return None;
+    }
+    let next = match source(family) {
+        Some(src) if downloads_allowed() => format!("It is on {src}: `font.download {{\"family\": \"{family}\"}}` installs it"),
+        Some(src) => format!(
+            "It is on {src}, but downloading fonts is off: ask the user to allow downloads in Text ▸ Missing fonts, then run `font.download {{\"family\": \"{family}\"}}`"
+        ),
+        None => "No font source has it: install it on this computer, or check the name".to_string(),
+    };
+    Some(format!("{family} isn't installed: its text draws in a fallback font. {next}"))
+}
+
 /// A family's download ([`downloads`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Download {
@@ -81,13 +99,16 @@ pub enum Download {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub use download::{allow_downloads, downloads, downloads_allowed, source};
+pub use download::{allow_downloads, downloadable, downloads, downloads_allowed, source};
 
 /// The browser keeps its built-in fonts: nothing is downloaded there.
 #[cfg(target_arch = "wasm32")]
 mod no_download {
     pub fn source(_: &str) -> Option<String> {
         None
+    }
+    pub fn downloadable(_: &str) -> Vec<String> {
+        Vec::new()
     }
     pub fn downloads() -> Vec<(String, super::Download)> {
         Vec::new()
@@ -100,7 +121,7 @@ mod no_download {
     }
 }
 #[cfg(target_arch = "wasm32")]
-pub use no_download::{allow_downloads, downloads, downloads_allowed, source};
+pub use no_download::{allow_downloads, downloadable, downloads, downloads_allowed, source};
 
 /// Every string value of variable `id` in any mode, following aliases (each variable once).
 fn string_values(vars: &Variables, id: &str) -> Vec<String> {
