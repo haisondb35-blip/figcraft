@@ -41,6 +41,7 @@ mod packed;
 pub mod pending_open;
 pub mod popover;
 pub mod present;
+pub mod restore;
 pub mod shortcuts;
 pub mod tabs;
 pub mod theme;
@@ -82,6 +83,8 @@ mod control_async_tests;
 mod emoji_font_tests;
 #[cfg(test)]
 mod eraser_bar_tests;
+#[cfg(test)]
+mod image_double_click_tests;
 #[cfg(test)]
 mod ink_bar_pens_tests;
 #[cfg(test)]
@@ -292,6 +295,8 @@ mod padding_individual_tests;
 #[cfg(test)]
 mod page_variable_modes_tests;
 #[cfg(test)]
+mod pages_scroll_tests;
+#[cfg(test)]
 mod palette_tests;
 #[cfg(test)]
 mod panel_remove_tests;
@@ -354,6 +359,8 @@ mod region_fill_rows_tests;
 #[cfg(test)]
 mod resources_tests;
 #[cfg(test)]
+mod restore_tests;
+#[cfg(test)]
 mod sampled_color_tests;
 #[cfg(test)]
 mod save_as_tests;
@@ -414,11 +421,15 @@ mod variables_select_tests;
 #[cfg(test)]
 mod variables_window_resize_tests;
 #[cfg(test)]
+mod variant_add_tests;
+#[cfg(test)]
 mod variant_own_value_tests;
 #[cfg(test)]
 mod variants_discovery_tests;
 #[cfg(test)]
 mod vector_align_tests;
+#[cfg(test)]
+mod vector_handle_cursor_tests;
 #[cfg(test)]
 mod vector_keys_tests;
 #[cfg(test)]
@@ -461,6 +472,7 @@ pub use canvas::measure_overlay;
 pub use canvas::proto_canvas;
 pub use canvas::render_worker;
 use canvas::selection_spacing;
+pub use canvas::variant_add;
 pub use canvas::widget_bar;
 pub use dialogs::branch_ui;
 pub use dialogs::credits;
@@ -574,6 +586,10 @@ pub struct UiState {
     /// The layers the Design panel showed, and the pass it did, while one of its fields had the
     /// keyboard (see `design_selection`).
     pub field_selection: Option<(u64, Vec<figcraft_doc::NodeId>)>,
+    /// A variant just added beside another (the canvas "+" under a selected variant): the Design
+    /// panel's Current variant section edits its first value in a field, and whether that field
+    /// has been given the keyboard yet.
+    pub variant_value_edit: Option<(figcraft_doc::NodeId, bool)>,
     pub right_tab: RightTab,
     /// The tab of the previous frame, to see the right panel change mode.
     pub last_right_tab: RightTab,
@@ -838,6 +854,7 @@ impl Default for UiState {
             right_width: PANEL_DEFAULT,
             right_panel_rect: None,
             field_selection: None,
+            variant_value_edit: None,
             right_tab: RightTab::Design,
             last_right_tab: RightTab::Design,
             motion_open: false,
@@ -1028,6 +1045,11 @@ pub struct FigApp {
     window_requests: Vec<figcraft_engine::UiRequest>,
     /// Commands waiting for a server ([`FigApp::run_background`]) and what to do with their results.
     waiting: Vec<(String, Done)>,
+    /// The screens there are, `[x, y, width, height]` in screen points (the app says; none known
+    /// in the browser and in tests): restored windows open on them.
+    pub monitors: Vec<[f32; 4]>,
+    /// Keeping and restoring the session.
+    restore: restore::Restore,
     /// Native dialogs complete asynchronously so their modal event loop never re-enters winit.
     pending_dialog: Option<PendingDialog>,
     /// The latest UI context schedules the first poll and wakes the app when a dialog completes.
