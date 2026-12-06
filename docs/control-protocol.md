@@ -309,7 +309,7 @@ when nothing plays). `presentOptions` holds the options the next presentation
 starts with (`scale`, `deviceFrame`, `comments`, `hotspotHints`, `inspect`, `hideUi`).
 `viewOnly` is set when the window only presents one file (the browser build's `#present=`): the
 `file`, and the `note` that says why there is nothing to present (`null` while it presents).
-`textPreview` is true while a live text preview shows on the canvas (a hovered text style or named
+`textPreview` is true while a live text preview shows on the canvas (a hovered style, colour variable or named
 instance, a dragged axis slider; see `text.preview` in [mcp.md](mcp.md)).
 `focus` is keyboard navigation's state: the `region` with the keyboard (`toolbar`, `layers`,
 `canvas` or `properties`), whether `keyboard` mode is on (F6 or Tab moved the focus since the last
@@ -377,15 +377,16 @@ popovers and fields (`ui.pointer` and `ui.key` drive the canvas tools and shortc
 `events` is a list of `{move: [x, y]}`, `{down: [x, y], button?: "secondary"}`,
 `{up: [x, y], button?}`, `{touch: [x, y], phase: "start" | "move" | "end", finger?}` (a finger on
 a touch screen, 0 by default; finger 0 also moves, presses and lifts the pointer, which then goes
-away, as a touch screen does), `{key, shift?, alt?, cmd?}` (pressed and released; egui key names such as
-`ArrowLeft`, `Escape`, `A`), `{text}` (typed text), `{scroll: [dx, dy], shift?, alt?, cmd?}` (a
-mouse wheel at the pointer: the content moves by that many points, so a negative `dy` scrolls down)
-`{leave: true}` (the pointer left the window), `{hold: {alt?, shift?, cmd?}}` (keep those modifier
+away, as a touch screen does), `{key, shift?, alt?, cmd?, ctrl?}` (pressed and released; egui key names
+such as `ArrowLeft`, `Escape`, `A`), `{text}` (typed text), `{scroll: [dx, dy], shift?, alt?, cmd?, ctrl?}`
+(a mouse wheel at the pointer: the content moves by that many points, so a negative `dy` scrolls down)
+`{leave: true}` (the pointer left the window), `{hold: {alt?, shift?, cmd?, ctrl?}}` (keep those modifier
 keys down for the frames that follow, e.g. Alt while dragging a component from the Assets panel onto
 an instance to swap it; all false releases them) and `{gamepad: "A" | "Gamepad A" | 0}` (a
 controller button pressed in the prototype playing, the presenter's or else the preview pane's: a
 short name, a key/gamepad trigger's name or a standard layout index 0–16; an error when no prototype
-plays); positions are window points. Events of one call
+plays); positions are window points. As for `ui.key`, `cmd` is Cmd on macOS and Ctrl elsewhere, and
+on macOS `ctrl` is the separate Control key. Events of one call
 arrive in the same frame, so send a press and its release (or a double-click's two clicks) as
 separate calls. Returns `{queued}`. Requests sent after a batch that a frame has already taken run
 in the frame after it, so a `doc.switch` (or any other request) never sends the batch into another

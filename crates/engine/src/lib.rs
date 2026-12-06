@@ -283,6 +283,8 @@ mod board_tests;
 #[cfg(test)]
 mod board_tools_tests;
 #[cfg(test)]
+mod board_widgets_tests;
+#[cfg(test)]
 mod boolean_cap_tests;
 #[cfg(test)]
 mod boolean_radius_tests;
@@ -784,6 +786,8 @@ mod unknown_params_tests;
 mod uno_codegen_tests;
 #[cfg(test)]
 mod uno_component_tests;
+#[cfg(test)]
+mod variable_edit_scope_tests;
 #[cfg(test)]
 mod variable_props_tests;
 #[cfg(test)]
