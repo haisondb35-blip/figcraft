@@ -62,7 +62,7 @@ pub fn embed(bytes: &[u8], chat: Option<&Value>) -> Option<Vec<u8>> {
     }
     let mut out = zip::ZipWriter::new(Cursor::new(Vec::new()));
     for i in 0..zin.len() {
-        if zin.name_for_index(i)? == PART {
+        if zin.name_for_index(i)?.ok()? == PART {
             continue;
         }
         out.raw_copy_file(zin.by_index_raw(i).ok()?).ok()?;
