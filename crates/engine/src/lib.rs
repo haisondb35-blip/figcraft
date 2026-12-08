@@ -81,6 +81,7 @@ pub use dev::devcompare;
 pub use dev::devinspect;
 pub use dev::responsive;
 pub use dev::tailwind;
+pub use dev::uno_export;
 pub use dev::visual_compare;
 pub use extensions::plugin_directory;
 pub use extensions::plugins;
@@ -128,7 +129,7 @@ pub use error::{EngineError, Result, bad};
 pub use file_views::{FileView, MAX_FILE_VIEWS, PageView};
 pub use prefs::{
     AgentSettings, Clipboard, DefaultProps, MAX_RECENT_ACTIONS, Prefs, UI_SCALE_MAX, UI_SCALE_MIN, UI_SCALE_SIZES, UiRequest, WhenAppClosed,
-    clamp_ui_scale,
+    agents_consent, clamp_ui_scale,
 };
 pub use session::Forward;
 pub use view_state::ViewState;
@@ -251,9 +252,15 @@ mod board_connected_tests;
 #[cfg(test)]
 mod board_connector_tests;
 #[cfg(test)]
+mod board_emote_tests;
+#[cfg(test)]
 mod board_eraser_tests;
 #[cfg(test)]
 mod board_grid_tests;
+#[cfg(test)]
+mod board_imported_code_tests;
+#[cfg(test)]
+mod board_ink_hold_tests;
 #[cfg(test)]
 mod board_ink_lasso_tests;
 #[cfg(test)]
@@ -282,6 +289,8 @@ mod board_table_paste_tests;
 mod board_table_size_tests;
 #[cfg(test)]
 mod board_tables_tests;
+#[cfg(test)]
+mod board_tape_tests;
 #[cfg(test)]
 mod board_tests;
 #[cfg(test)]
@@ -671,6 +680,8 @@ mod proto_html_tests;
 #[cfg(test)]
 mod proto_link_tests;
 #[cfg(test)]
+mod proto_media_tests;
+#[cfg(test)]
 mod proto_multi_tests;
 #[cfg(test)]
 mod proto_overlay_anchor_tests;
@@ -745,6 +756,8 @@ mod sketch_import_tests;
 #[cfg(test)]
 mod slot_tests;
 #[cfg(test)]
+mod space_drop_tests;
+#[cfg(test)]
 mod stored_ids_tests;
 #[cfg(test)]
 mod stroke_cap_error_tests;
@@ -800,6 +813,8 @@ mod unknown_params_tests;
 mod uno_codegen_tests;
 #[cfg(test)]
 mod uno_component_tests;
+#[cfg(test)]
+mod uno_export_tests;
 #[cfg(test)]
 mod variable_edit_scope_tests;
 #[cfg(test)]
