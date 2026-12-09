@@ -160,6 +160,9 @@ pub struct Session {
     /// `closed_in_group` so a failed group can bring them back.
     group_depth: usize,
     closed_in_group: Vec<DocState>,
+    /// The files of the tabs closed in this session, the last closed last, for
+    /// `file.reopenClosed` (at most `MAX_CLOSED_TABS`).
+    pub(crate) closed_tabs: Vec<String>,
     /// Recently used colours.
     pub recent_colors: Vec<figcraft_color::Color>,
     /// The last undoable command executed through [`Session::execute`], excluding "Repeat".
@@ -189,6 +192,11 @@ pub struct Session {
     pub agent: Option<String>,
     /// Where an attached AI agent last worked ([`Session::agent_presence_at`]): display only.
     pub agent_presence: Option<agent::AgentPresence>,
+    /// The instance "Go to main component" came from, while the main it went to is still the
+    /// selection there (`component.returnToInstance`).
+    pub(crate) return_point: Option<cmd::component::ReturnPoint>,
+    /// The view follows that agent (`agent.follow`, [`Session::agent_following`]).
+    pub(crate) agent_follow: Option<agent::AgentFollow>,
 }
 
 impl Default for Session {
@@ -272,7 +280,13 @@ mod board_mindmap_down_tests;
 #[cfg(test)]
 mod board_mindmap_drag_tests;
 #[cfg(test)]
+mod board_mindmap_fold_tests;
+#[cfg(test)]
+mod board_mindmap_image_tests;
+#[cfg(test)]
 mod board_mindmap_outline_tests;
+#[cfg(test)]
+mod board_mindmap_paste_tests;
 #[cfg(test)]
 mod board_mindmap_sides_tests;
 #[cfg(test)]
@@ -281,6 +295,8 @@ mod board_mindmap_tests;
 mod board_reshape_tests;
 #[cfg(test)]
 mod board_route_around_tests;
+#[cfg(test)]
+mod board_shape_fit_tests;
 #[cfg(test)]
 mod board_table_columns_tests;
 #[cfg(test)]
@@ -301,6 +317,8 @@ mod board_widgets_tests;
 mod boolean_cap_tests;
 #[cfg(test)]
 mod boolean_radius_tests;
+#[cfg(test)]
+mod booleans_each_tests;
 #[cfg(test)]
 mod booleans_tests;
 #[cfg(test)]
@@ -355,6 +373,8 @@ mod custom_keys_tests;
 mod dark_page_text_tests;
 #[cfg(test)]
 mod dash_cap_tests;
+#[cfg(test)]
+mod dash_point_styles_tests;
 #[cfg(test)]
 mod datafill_tests;
 #[cfg(test)]
@@ -638,6 +658,8 @@ mod pen_vector_edit_tests;
 #[cfg(test)]
 mod pencil_shift_tests;
 #[cfg(test)]
+mod pencil_smooth_tests;
+#[cfg(test)]
 mod penpot_export_tests;
 #[cfg(test)]
 mod pixel_preview_tests;
@@ -853,6 +875,8 @@ mod vector_multi_behaviour_tests;
 mod vector_offset_tests;
 #[cfg(test)]
 mod vector_path_set_tests;
+#[cfg(test)]
+mod version_compare_tests;
 #[cfg(test)]
 mod version_preview_tests;
 #[cfg(test)]
