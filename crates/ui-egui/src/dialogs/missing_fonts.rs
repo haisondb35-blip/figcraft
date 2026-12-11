@@ -37,16 +37,19 @@ pub struct Shown {
     pub consent: Option<String>,
     /// The version of the document listed: an edit or an undo since lists it again.
     listed: Weak<Document>,
+    /// The font layout generation it was listed at: a font or stand-in change since lists it
+    /// again, as what its text is shown in can change with the document unchanged.
+    fonts: u64,
 }
 
 impl Shown {
     pub fn new(uid: u64, families: Vec<Missing>, indexing: bool) -> Self {
-        Self { uid, families, other_versions: Vec::new(), indexing, consent: None, listed: Weak::new() }
+        Self { uid, families, other_versions: Vec::new(), indexing, consent: None, listed: Weak::new(), fonts: 0 }
     }
 
     pub fn inspect(&self) -> Value {
         let mut shown = json!({
-            "families": self.families.iter().map(|m| json!({"family": m.family, "layers": m.layers, "source": m.source})).collect::<Vec<_>>(),
+            "families": self.families.iter().map(Missing::to_json).collect::<Vec<_>>(),
             "indexing": self.indexing,
             "consent": self.consent,
         });
@@ -77,7 +80,8 @@ fn list(app: &mut FigApp, uid: u64) -> Option<Vec<Missing>> {
     let other_versions = used(&ds.doc).into_iter().filter(|u| u.matches() == FontMatch::OtherVersion).collect();
     let consent = app.ui.missing_fonts.as_mut().filter(|m| m.uid == uid).and_then(|m| m.consent.take());
     let listed = Arc::downgrade(&ds.doc);
-    app.ui.missing_fonts = Some(Shown { consent, other_versions, listed, ..Shown::new(uid, families.clone(), false) });
+    app.ui.missing_fonts =
+        Some(Shown { consent, other_versions, listed, fonts: figcraft_text::layout_generation(), ..Shown::new(uid, families.clone(), false) });
     Some(families)
 }
 
@@ -107,13 +111,14 @@ pub fn show(app: &mut FigApp, ctx: &egui::Context) {
 }
 
 /// Lists the fonts of a window that waits for the installed fonts to be indexed, and of a file
-/// opened since, once they are; a window whose file changed (an edit, an undo) lists them again,
+/// opened since, once they are; a window whose file changed (an edit, an undo) or whose fonts
+/// changed (one loaded, a stand-in set) lists them again,
 /// and one whose file closed goes.
 fn list_when_known(app: &mut FigApp) {
     let changed = app.ui.missing_fonts.as_ref().filter(|m| !m.indexing).and_then(|m| {
         let ds = app.session.docs.iter().find(|d| d.uid == m.uid)?;
         // The weak reference keeps the listed version's address from being reused.
-        (m.listed.as_ptr() != Arc::as_ptr(&ds.doc)).then_some(m.uid)
+        (m.listed.as_ptr() != Arc::as_ptr(&ds.doc) || m.fonts != figcraft_text::layout_generation()).then_some(m.uid)
     });
     if let Some(uid) = changed {
         list(app, uid);
@@ -236,9 +241,10 @@ struct RowClicks {
     replace: Option<String>,
 }
 
-/// One missing family: its name, where the file uses it, its Replace button (a menu of the
-/// installed fonts), and for a family the font store has, where it comes from and its Download
-/// button (its progress while it downloads, and why it failed).
+/// One missing family: its name, where the file uses it, the family its text is shown in
+/// meanwhile, its Replace button (a menu of the installed fonts), and for a family the font store
+/// has, where it comes from and its Download button (its progress while it downloads, and why it
+/// failed).
 fn row(ui: &mut egui::Ui, t: &Tokens, m: &Missing, job: Option<&Download>) -> RowClicks {
     let mut clicked = RowClicks::default();
     ui.horizontal(|ui| {
@@ -263,6 +269,10 @@ fn row(ui: &mut egui::Ui, t: &Tokens, m: &Missing, job: Option<&Download>) -> Ro
             ui.label(RichText::new(source).color(t.text_tertiary).font(regular(11.0)));
         });
     });
+    if !m.shown_in.is_empty() {
+        let families = m.shown_in.join(", ");
+        ui.label(RichText::new(trf("Shown in {family}", &[("family", &families)])).color(t.text_tertiary).font(regular(11.0)));
+    }
     if let Some(Download::Failed(error)) = job {
         ui.add(egui::Label::new(RichText::new(error).color(t.danger).font(regular(11.0))).wrap());
     }
