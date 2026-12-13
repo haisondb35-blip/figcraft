@@ -871,6 +871,7 @@ a later step can use `{"$step": 0, "field": "ids/0"}` to target the first match.
 | `run_command {command, params}` | Run any command (e.g. `align.left`, `layout.add`, `component.create`, `instance.place` (drop an instance at a page point into the frame or auto layout slot under it), `component.exposeInstance` / `instance.exposed` (nested instance properties on instances), `component.makeSlot` / `instance.slotInsert` / `instance.resetSlot` (slots, below), `inspect.code` (CSS, HTML + CSS for a whole frame, React, Leptos, Vue, SwiftUI, Jetpack Compose, Android layout XML (`android`), ArkUI or Flutter for a layer; components take their properties as parameters and instances are calls, see Developer Mode below), `inspect.properties` (layout, auto layout, typography, fills, strokes and effects with their style and variable names; `colorFormat`: hex, rgb, css, hsl or hsb), `inspect.assets` (layers under the selection with export settings, icons and images, each with its `kind`), `inspect.code` takes `unit: rem` and `rootFontSize` for CSS, HTML, React, Leptos and Vue, `style.create`, `variable.bind`, `variable.update` (rename, describe, scope), `variable.set` with `{alias}` or a colour calculation (`{alpha}`, `{mix}`), `variable.renameMode` / `variable.removeMode`, `variable.deleteCollection`, `proto.interaction.add`, `codeConnect.set` (components linked to real code, see Developer Mode below)). |
 | `batch {commands: [{command, params}], label?}` | Several commands as one undo step (`command.batch`), which keeps one copy of the document however many steps there are (an `edit.undo` step undoes the batch's edits so far together); all-or-nothing for open documents and their document state. Failed inner commands are removed from the journal; preferences, clipboard, tool state and UI requests are not rolled back. A step can use what an earlier step returned: name it with `"as": "card"` and `{"$ref": "card"}` anywhere in a later step's params becomes the `id` in its result (`{"$step": n}` does the same by zero-based position); `"field"` takes another key or a slash path such as `ids/0` (see Step references below). |
 | `create_node {type, x, y, width, height, parent, index, name, text, path, props, fields?, outline?}` | Create a frame, rectangle, ellipse, polygon, star, line, arrow, text, vector, section, component or slice; returns `{id, node}`. `warnings` reports a fontFamily that isn't installed (with where to get it) or a fontStyle that draws in another face. `fields` / `outline` shrink `node` as they do for `get_node`; a bad option is an error and creates nothing. |
+| `mermaid_to_board {source, x?, y?}` | A Mermaid flowchart as editable board objects on the open board: shapes with text joined by connectors that follow them, laid out along the diagram's direction, in one undo step (`board.mermaid`, below under Boards). Returns `{direction, ids, nodes, connectors}`; what a board can't draw is refused with the reason. |
 | `set_properties {ids, props, fields?, outline?}` | `node.set` on layers (geometry, fills, strokes, effects, corner radius, auto layout, sizing, constraints, masks (`isMask`, `maskType: alpha\|vector\|luminance`, `showMask`: the mask also draws as a layer under what it masks), handoff status (`devStatus: none\|readyForDev\|completed`; marking again clears "Changed"), a section's `sectionContentsHidden`, text…); returns the updated layers (up to 20) and `warnings` (a fontFamily that isn't installed, with where to get it; a fontStyle that draws in another face), which `fields` / `outline` shrink as they do for `get_node`; a bad option is an error and sets nothing. |
 | `create_node {type, x, y, width, height, parent, index, name, text, path, props, children}` | Create a frame, rectangle, ellipse, polygon, star, line, arrow, text, vector, section, component or slice; returns `{id, node}`. `warnings` reports a fontFamily that isn't installed (with where to get it) or a fontStyle that draws in another face. `children` makes the layers inside it in the same call and undo step: each takes the same keys but `parent`, its own `children` included, and the result's `children` mirrors the tree (`[{id, children?}, …]`), so a batch step names any of them with a `field` path such as `children/1/id`. A refused child is named by its place (`children[1].children[0]: …`) and nothing is made (#2185). |
 | `set_properties {ids, props}` | `node.set` on layers (geometry, fills, strokes, effects, corner radius, auto layout, sizing, constraints, masks (`isMask`, `maskType: alpha\|vector\|luminance`, `showMask`: the mask also draws as a layer under what it masks), handoff status (`devStatus: none\|readyForDev\|completed`; marking again clears "Changed"), a section's `sectionContentsHidden`, text…); returns the updated layers. |
@@ -1282,6 +1283,35 @@ one undo step and returns the ids it made:
   `retrospective brainstorm weeklyPlanner flowChart kanban`. `board.template {name, x?, y?}` →
   `{name, ids}` places one (its top-left at `x`, `y`; centred in the view without them) as ordinary
   sections, stickies, shapes, connectors and text, selected, in one undo step.
+- `board.mermaid {source, x?, y?}` → `{direction, ids, nodes: {diagram id: layer id}, connectors}`
+  (the `mermaid_to_board` tool): a Mermaid flowchart (`flowchart` or `graph`, then `TD`, `TB`, `BT`,
+  `LR` or `RL`) placed as shapes with text joined by connectors, ranked along its direction (top-left
+  at `x`, `y`; centred in the view without them), selected, in one undo step. A node's brackets give
+  its shape: `[ ]` rectangle, `( )` and `([ ])` rounded rectangle, `(( ))` ellipse, `{ }` diamond,
+  `{{ }}` hexagon, `[( )]` database, `[[ ]]` predefined process, `[/ /]` and `[\ \]`
+  parallelograms, `[/ \]` trapezoid (wider at the bottom); a node without them is a rectangle
+  showing its id. Links: `-->`, `---`, `<-->`, `--o` (filled circle end), dotted `-.->` (dashed
+  connector), thick `==>` (heavier line), with text as `-->|text|`, `-- text -->`, `-. text .->` or
+  `== text ==>`; `A & B --> C` and chains such as `A --> B --> C` work. An `o` or `x` straight after
+  a link's dashes is its end (`A---oB` links to `B`); a node whose id starts with one is set apart by
+  a space (`A --- oB`). A link's text ends within its statement: one left open before a `;` is
+  refused, not closed by the next statement's link; open text links close with three or more
+  (`-- text ---`, `== text ===`), so `-- text --` is refused. The space between two ranks fits the
+  labels of the links crossing it; a labelled link that skips ranks gets that room spread over the
+  spaces it crosses; when its two ends share a line it runs straight along it, through a channel
+  kept clear in each rank it skips (other skipping links route around shapes as any elbow does).
+  Links joining the same two shapes leave and arrive by their own sides: with two, one on each
+  side; with three, the middle one between the facing sides. The two shapes are made wide enough
+  for those links' labels side by side. They route around objects like any elbow connector, and a
+  label that a shape or another of those links' labels covers slides along its route to a clear
+  place (and back when that place is free again), so their labels stay apart and off other shapes
+  when the shapes move, even when a detour puts two of them on one run; more than
+  three links between two shapes are refused. `<br>` breaks a line, `%%` comments and front
+  matter are skipped. Other diagram kinds, subgraphs, `classDef`/`class`/`style`/`:::`,
+  `linkStyle`, `click`, outlines a board has no shape for (double circle `((( )))`, upside-down
+  trapezoid `[\ /]`, flag `>…]`), shapes given as data (`@{…}`), crossed ends (`--x`) and a node
+  linked to itself are refused with the line and the reason, and nothing is placed; so are more
+  than 500 nodes or 1000 links. A loop's link back doesn't push its target down a rank.
 - `board.table {rows?, columns?, cells?, x?, y?}` → `{id, rows, columns, cells}`: a table (default
   3 × 3, at most 50 × 20; `cells` is `[["Name", "Role"], …]` row by row and sets the size when
   `rows`/`columns` are left out). It is an auto layout frame of row frames holding cell frames, each
@@ -1629,6 +1659,13 @@ on; `key` resolves keys the way the canvas does. Commands behind keys:
   isn't the last still asks, and so does a quit when the app can't keep recovery copies
   (Preferences then says so). The message at the next start says the files are from the app's
   last run, whether it quit or stopped unexpectedly.
+- `pref.followSpotlight {on?}`: someone starting a spotlight in a live session takes your view and
+  page along (on by default). Off, your view and page stay where they are; the spotlight still
+  shows (`spotlight` in `collab.peers`, the canvas banner) and `collab.follow {client}` or the
+  banner's Follow follows it by hand (that follow ends with the spotlight, or when someone else's
+  spotlight takes over); a follow of the presenter you had before their spotlight started outlasts
+  it. A value of `on` that isn't on or off is refused and changes nothing. The
+  browser keeps the setting across reloads.
 - `session.restore {session?}`: opens the windows and tabs the desktop app was left with again. Without
   `session` it restores the last run's session when this run started without it (else the one kept
   with the preferences); with one, `{windows: [{tabs: [{path, branch?} | {server, file}, page?,
@@ -2204,6 +2241,34 @@ click or drag across regions with `pointer` to merge, add `alt` to remove; `shap
   SVG `<pattern>` and PDF tiling patterns of the source's vectors (a source with effects as an image
   of the tile); the canvas draws one tile at the zoom it shows (at most 2048 px a side) and repeats it.
 
+### Importing a CSV onto a board
+
+Drop a UTF-8 `.csv` file onto a board, choose Import, or run `file.import {"path":"table.csv"}`.
+The command also accepts `data` (base64) with a CSV file name. The editable table starts at the
+drop point or the supplied `x`, `y`, and defaults to the centre of the view. Quoted fields keep
+commas and line breaks, using the editor's usual LF for each line break. Two quotes inside a quoted
+field become one literal quote. If the file exceeds 50 rows or 20 columns, the import report and
+the command's `warnings` list say that the remaining cells were omitted. A CSV file larger than
+4 MiB, or with a cell longer than 10,000 characters, is refused with an error before any table
+is made.
+
+### Exporting stickies or a table as CSV
+
+On a board, File ▸ Export ▸ Stickies or table as CSV, or `file.export {"format":"csv",
+"path":"out.csv"}` (`ids` defaults to the selection; without `path` the file comes back as base64
+`data`), writes a UTF-8 CSV file. When the selection is a table, or a layer inside one, each of
+its rows becomes a line of its cells. When the selection holds stickies (also inside selected
+sections, stacks, groups and frames), the file has a `Text,Color,Author,Stamps` header line and
+then one line per sticky, in layer order: its text, its colour (a board colour's name such as
+`blue`, otherwise `#RRGGBB`), its author and how many stamps sit on it. Fields holding a comma, a
+quote or a line break are quoted, with quotes doubled, and lines end in CRLF (RFC 4180), so the
+file imports back as the same table. A selection with both a table and stickies, more than one
+table, or neither is refused, as is an `ids` that isn't a list of layer ids; a sticky named more
+than once (or with a group it is in) gives one line. The result gives the file's `rows`, and
+`warnings` lists each CSV import limit the file passes (more than 50 lines, the header line
+included, or 20 columns; a cell over 10,000 characters; a file over 4 MiB). The file itself keeps
+everything; File ▸ Export says so in a toast and lists the limits in the export report.
+
 ### Importing SVG
 
 `open_file {path}` opens an SVG as a new document; `run_command {command: "file.import", params:
@@ -2757,7 +2822,8 @@ only: a host stops hosting it, a guest leaves it.
   `collab.peers`.
 - `collab.spotlight {on?}` (no `on`: switch) asks everyone in the session to follow your view and
   page; people who join later follow too, and anyone who pans or zooms stops following (the
-  spotlight goes on; they can follow again). Someone else's spotlight takes over yours. Returns
+  spotlight goes on; they can follow again). People with `pref.followSpotlight` off stay where they
+  are and can follow by hand. Someone else's spotlight takes over yours. Returns
   `{spotlighting}`. Both commands need a live session whose host is this version or newer (`signals`
   in `collab.peers`); otherwise they say why.
 - `collab.highFive {peer}` → `{peer, name, answers}` raises your hand at your cursor to `peer`
