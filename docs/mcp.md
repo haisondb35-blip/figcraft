@@ -712,6 +712,29 @@ whatever FigCraft's settings say, as above.
   animation styles: saving to one leaves them out and says so. In the app, the clip window's
   Style menu lists this file's and the enabled libraries' animation styles, each playing on a
   small sample, and picks one through the same commands.
+- **Animation export**: `run_command` `motion.export {page?, node?, format?, path?, scale?, fps?}`
+  writes a page's Motion timeline as an animated GIF (`format` is `gif`, the default; `css` is
+  below): the page's first visible top-level frame (not one in a hidden section) that holds
+  animation that plays (tracks and clips switched off, and animation on hidden layers, don't
+  count), or `node` (a page whose animation is in no such frame asks for `node`),
+  rendered like a PNG export (fills hidden from exports left out) at every 1/fps up to the
+  duration, looping forever when the timeline loops and playing once otherwise. It returns `path`
+  and `bytes` (or base64 `data` without `path`), `frames`, `fps`, `width`, `height` and
+  `warnings`. GIF times frames in hundredths of a second: each frame starts where its time rounds
+  to and the last lasts until the timeline ends, so the GIF lasts as long as the timeline. GIF
+  frames last at least 1/50 s, so a timeline faster than 50 fps (such as the default 60 fps) is
+  refused unless `fps` (1 to 50) picks the GIF's rate; a rate that isn't a multiple of the
+  timeline's (lower, or 30 for 24) leaves frames of the timeline between the GIF's out, named in
+  `warnings`, and an `fps` that isn't a number is refused. A last frame too short for GIF to play
+  joins the one before it, and when it is a frame of the timeline `warnings` says so too. GIF pixels are opaque or clear: semi-transparent
+  ones (soft edges, a layer fading over nothing) lose their transparency, named in `warnings`. A
+  page without animation, more than 1000 GIF frames, more than 256 megapixels over all frames, or
+  more than 16,384 px per side is refused with the reason. In the window, an agent's GIF export,
+  like a video's, is drawn on a worker, so the window stays responsive. File ▸ Export animation as
+  GIF… and the timeline's Export button ask which frame when more than one visible frame is
+  animated, and for the lower rate when the timeline is faster than 50 fps, then where to save;
+  they draw the GIF on a worker too, and in the browser make it a frame at a time before
+  downloading it, so the editor keeps answering.
 - **Motion as CSS**: `motion.export {format: "css", page?, node?, path?}` writes the page's
   timeline (or one layer's) as one `@keyframes` rule and one class rule per animated layer, named
   as the layer's class in the HTML code of its page (`inspect.code {language: "html"}` on the
@@ -732,7 +755,9 @@ whatever FigCraft's settings say, as above.
   `path` ending in `.webm`, or Motion timeline as WebM video in File ▸ Export…) draws the same
   frames as the MP4 (see Motion as video below), refused for the same reasons, and writes them as
   a VP9 video in a WebM file, BT.709, each frame lasting 1/fps so the file's duration counts the
-  last one. It holds pictures only: the page's audio tracks are left out, and `warnings` says so.
+  last one. The page's audio tracks are mixed in as the MP4's are, as Opus (48 kHz stereo); a
+  track left out is named in `warnings`. With sound, the last frame ends with the timeline (cut
+  short when the timeline ends between frames), so picture and sound end together.
   A frame is drawn as a PNG export with `contentsOnly` and `includeBoundingBox` draws it, at
   `scale` (default 1), or at `size` (`2x`, `512w`, `512h`, taken over `scale` as `file.export`
   takes it, the width or height being the whole video's). Returns
@@ -802,9 +827,15 @@ whatever FigCraft's settings say, as above.
   duration (a looping timeline plays once), every track and clip evaluated at that frame's time.
   Each frame is drawn as a PNG export at `scale` (default 1, up to 64) draws the page's top-level
   layers, or `node`, in sRGB over white (a video has no transparency), over one area that holds
-  every frame, so a layer that moves stays in the picture. It answers
-  `{format, frames, fps, duration (ms), width, height}` with `path` and `bytes`, or base64 `data`
-  without `path`. Refused with the reason, before anything is drawn: when nothing there is
+  every frame, so a layer that moves stays in the picture. The page's audio tracks (`motion.audio`)
+  are mixed into the video as AAC (48 kHz stereo) the way the preview plays them: each track's kept
+  part (`trimIn` to `trimOut`) from its `start`, at its `volume`, over the timeline's duration and
+  cut at its end. Each file is decoded as the timeline reaches its track, so any number of tracks
+  of any length fit. A track whose file is missing or can't be read is left out, one whose file
+  stops being readable partway, or ends before its trim does, stops there, and one whose trim starts past its file's end is
+  silent; each is named in `warnings`. A page without audio has no sound track. It
+  answers `{format, frames, fps, duration (ms), width, height}` (and `warnings` when a track was
+  left out or cut) with `path` and `bytes`, or base64 `data` without `path`. Refused with the reason, before anything is drawn: when nothing there is
   animated, past 3600 frames, past 2 billion pixels over all frames, with a side past 8192 pixels,
   and in the browser version, which has no video encoder. In the desktop window the export runs
   on a background thread, so the window stays responsive and the call answers when the file is
@@ -875,9 +906,9 @@ a later step can use `{"$step": 0, "field": "ids/0"}` to target the first match.
 | `batch {commands: [{command, params}], label?}` | Several commands as one undo step (`command.batch`), which keeps one copy of the document however many steps there are (an `edit.undo` step undoes the batch's edits so far together); all-or-nothing for open documents and their document state. Failed inner commands are removed from the journal; preferences, clipboard, tool state and UI requests are not rolled back. A step can use what an earlier step returned: name it with `"as": "card"` and `{"$ref": "card"}` anywhere in a later step's params becomes the `id` in its result (`{"$step": n}` does the same by zero-based position); `"field"` takes another key or a slash path such as `ids/0` (see Step references below). |
 | `create_node {type, x, y, width, height, parent, index, name, text, path, props, fields?, outline?}` | Create a frame, rectangle, ellipse, polygon, star, line, arrow, text, vector, section, component or slice; returns `{id, node}`. `warnings` reports a fontFamily that isn't installed (with where to get it) or a fontStyle that draws in another face. `fields` / `outline` shrink `node` as they do for `get_node`; a bad option is an error and creates nothing. |
 | `mermaid_to_board {source, x?, y?}` | A Mermaid flowchart as editable board objects on the open board: shapes with text joined by connectors that follow them, laid out along the diagram's direction, in one undo step (`board.mermaid`, below under Boards). Returns `{direction, ids, nodes, connectors}`; what a board can't draw is refused with the reason. |
-| `set_properties {ids, props, fields?, outline?}` | `node.set` on layers (geometry, fills, strokes, effects, corner radius, auto layout, sizing, constraints, masks (`isMask`, `maskType: alpha\|vector\|luminance`, `showMask`: the mask also draws as a layer under what it masks), handoff status (`devStatus: none\|readyForDev\|completed`; marking again clears "Changed"), a section's `sectionContentsHidden`, text…); returns the updated layers (up to 20) and `warnings` (a fontFamily that isn't installed, with where to get it; a fontStyle that draws in another face), which `fields` / `outline` shrink as they do for `get_node`; a bad option is an error and sets nothing. |
+| `set_properties {ids, props, fields?, outline?}` | `node.set` on layers (geometry, fills, strokes, effects, corner radius, auto layout, sizing, constraints, masks (`isMask`, `maskType: alpha\|vector\|luminance`, `showMask`: the mask also draws as a layer under what it masks), a group's repeat (`repeat: {kind: radial\|horizontal\|vertical, count, offset}` or `null`: its layers drawn `count` times around a circle `offset` below its centre or in a row or column `offset` apart; repeats inside repeats draw at most 10,000 copies together, and an edit that would take one past that (a new repeat, a move into a repeated group, a main component edit its instances would multiply) is refused, while one a file brings in stays as it is through edits, Undo and Redo; a group inside an instance takes its repeat from the main component; `get_node` shows `repeat.drawn: false` when the copy cap keeps a repeat from drawing (repeats around it already multiply past 10,000), and `true` otherwise, a repeat reopened from a file included; `run_command` `object.applyRepeat` makes the copies real layers, the copies of several layers each in a group of their own, outer repeats before the ones in them (refused when holding the copies would change the box of a group a pattern tiles, auto layout included), and `object.ungroup`, `vector.flatten`, `component.create` (and its multiple and set forms) on the group itself, and `bool.subtractEach` / `bool.intersectEach` on layers in it refuse a repeated group until then; SVG and PDF export write the copies of the layers they export as those layers), handoff status (`devStatus: none\|readyForDev\|completed`; marking again clears "Changed"), a section's `sectionContentsHidden`, text…); returns the updated layers (up to 20) and `warnings` (a fontFamily that isn't installed, with where to get it; a fontStyle that draws in another face), which `fields` / `outline` shrink as they do for `get_node`; a bad option is an error and sets nothing. |
 | `create_node {type, x, y, width, height, parent, index, name, text, path, props, children}` | Create a frame, rectangle, ellipse, polygon, star, line, arrow, text, vector, section, component or slice; returns `{id, node}`. `warnings` reports a fontFamily that isn't installed (with where to get it) or a fontStyle that draws in another face. `children` makes the layers inside it in the same call and undo step: each takes the same keys but `parent`, its own `children` included, and the result's `children` mirrors the tree (`[{id, children?}, …]`), so a batch step names any of them with a `field` path such as `children/1/id`. A refused child is named by its place (`children[1].children[0]: …`) and nothing is made (#2185). |
-| `set_properties {ids, props}` | `node.set` on layers (geometry, fills, strokes, effects, corner radius, auto layout, sizing, constraints, masks (`isMask`, `maskType: alpha\|vector\|luminance`, `showMask`: the mask also draws as a layer under what it masks), handoff status (`devStatus: none\|readyForDev\|completed`; marking again clears "Changed"), a section's `sectionContentsHidden`, text…); returns the updated layers. |
+| `set_properties {ids, props}` | `node.set` on layers (geometry, fills, strokes, effects, corner radius, auto layout, sizing, constraints, masks (`isMask`, `maskType: alpha\|vector\|luminance`, `showMask`: the mask also draws as a layer under what it masks), a group's repeat (`repeat: {kind: radial\|horizontal\|vertical, count, offset}` or `null`: its layers drawn `count` times around a circle `offset` below its centre or in a row or column `offset` apart; repeats inside repeats draw at most 10,000 copies together, and an edit that would take one past that (a new repeat, a move into a repeated group, a main component edit its instances would multiply) is refused, while one a file brings in stays as it is through edits, Undo and Redo; a group inside an instance takes its repeat from the main component; `get_node` shows `repeat.drawn: false` when the copy cap keeps a repeat from drawing (repeats around it already multiply past 10,000), and `true` otherwise, a repeat reopened from a file included; `run_command` `object.applyRepeat` makes the copies real layers, the copies of several layers each in a group of their own, outer repeats before the ones in them (refused when holding the copies would change the box of a group a pattern tiles, auto layout included), and `object.ungroup`, `vector.flatten`, `component.create` (and its multiple and set forms) on the group itself, and `bool.subtractEach` / `bool.intersectEach` on layers in it refuse a repeated group until then; SVG and PDF export write the copies of the layers they export as those layers), handoff status (`devStatus: none\|readyForDev\|completed`; marking again clears "Changed"), a section's `sectionContentsHidden`, text…); returns the updated layers. |
 | `inspect_document {depth, allPages, fields?, outline?}` | The document as JSON (its `id`, layer tree, styles, selection, history); `fields` selects layer properties, `outline: true` gives a compact tree (below). The tools that act on a document also take `document` (see Naming the document below). |
 | `get_node {id, depth, fields?, outline?}` | One layer as JSON; takes the same `fields` and `outline` options; `pluginData` (`{key: value}`, values as strings) when the layer or page has layer data written with `set_properties {props: {pluginData}}`. |
 | `design_documents {id?}` | The file's design-language documents: every Markdown document layer on every page, nested ones included, as `{documents: [{id, name, page, markdown}]}` with each source whole, however deeply nested; the guideline documents of enabled libraries follow as `{library, name, markdown}`; `id` reads one of the file's as `{documents: [{id, name, markdown}]}` (an error when it is no document). See [Markdown documents](#markdown-documents). |
@@ -1162,7 +1193,7 @@ one undo step and returns the ids it made:
 - `board.mindMapFold {id?, folded?}` → `{id, folded, count}`: folds the branches of the given (or
   selected, or edited) node, which must have nodes under it, or unfolds them with `folded: false`
   (no `folded`: the other way). Folded, the branches leaving the node and every node and branch
-  under them are hidden, and the map lays itself out without them; `count` is how many nodes hang
+  under them, with the branches' labels, are hidden, and the map lays itself out without them; `count` is how many nodes hang
   under it. Unfolded, they show again where the layout puts them, and a fold made further down
   stays. The flag is the node's own (`mindNode` with `folded: true`), so it is saved with the board
   and synced in live sessions. A layer already hidden by hand when a fold reaches it is recorded on
@@ -1234,6 +1265,18 @@ one undo step and returns the ids it made:
   one leaves and arrives along the sides. The connector re-routes itself whenever what it joins
   moves or resizes, also when someone else in a live session moves it; a deleted end stays where it
   was as a point. `board.label {id, text}` sets its label (empty removes it).
+- `board.mention {name, id?}` → `{id, text, name}`: an @mention of `name` (a leading `@` is fine; 1
+  to 80 characters on one line), bold and blue, kept in the text as a run that names the person, so
+  it saves, undoes and syncs in a live session with the text. While typing in board text it goes in
+  place of the selection or the `@` typed before the caret, then a space, as picking a name from the
+  `@` picker does in the app; otherwise at the end of the text of `id` (a sticky, shape, text, mind
+  map node or connector; default the selection), and a connector without a label gets one. Typing
+  beside a mention leaves it as it is; a mention edited to read anything else is plain text again.
+  Code blocks take none. `board.mentions {page?}` (a page id, or `"all"`; default the current page)
+  → `{mentions: [{id, text, page, name, start, end}]}` lists them: the object holding each (a
+  label's connector), its text layer and its chars. `board.people` → `{people, you}` gives the names
+  the `@` picker offers: the people of the live session, everyone in the comments and every name
+  already @mentioned in comments or board text, once each in any case.
 - `board.reattach {id?, end: from|to, target, side?, at?}` → `{id}`: moves one end of a connector
   (default the selected one; its label stands for it) onto `target`, a layer id or an `{x, y}`
   page point where the end stays free. Refused when both ends would be on one layer or the target
@@ -1627,6 +1670,16 @@ on; `key` resolves keys the way the canvas does. Commands behind keys:
   0.75 to 3 (outside the range it stops at the nearest end; `"auto"` is 1). Omit `scale` to read it.
   The canvas zoom is separate. A window too small for a size above 100 % draws a smaller one until
   it is larger; the choice is kept. In the browser the interface always follows the browser's zoom.
+- `pref.accentColor {color?}`: the interface's accent colour (selection outlines and handles,
+  focus rings, active tools and toggles, primary buttons, selected rows and text selection; also
+  Preferences ▸ Accent color). `color` is a preset name (`green`, the default, `blue`, `purple`,
+  `orange`), `default`, or a hex colour (`#0D99FF`, `#08F`, with or without `#`); anything else is
+  refused and the accent stays. The light and dark themes each derive readable shades of it.
+  Collaborators' colours do not change. Kept in the preferences as `accent` (`#RRGGBB`; not saved
+  for the default). Attached to an open window, this changes the desktop app's accent and it is
+  saved with its preferences; a `--headless` server changes only its own session, and the choice
+  is gone when that process exits. Omit `color` to read it. Returns `{color, preset}` (`preset` is null for a
+  custom colour).
 - `pref.shortcut {id, keys?, reset?, replace?}`: a command's own keys (#2036), kept in the
   preferences: `keys` (`["Shift+Cmd+L"]`, the keymap's notation, Cmd being Ctrl on Windows and
   Linux; at most 4; `[]` for none) replace its default keys on every platform, and a command with
@@ -1935,7 +1988,8 @@ playhead with it. Elsewhere they keep their place and timing but are silent, and
 add sound files either) or "Silent: no sound output" (no output device, or it stopped). A file
 that can't be decoded says "Can't be played", as does one that doesn't fit in the memory the preview
 keeps for decoded sound (256 MiB, about 11 minutes of 48 kHz sound across a page's tracks); it
-plays once deleting other tracks makes room. Sound isn't part of any export yet.
+plays once deleting other tracks makes room. The MP4 and WebM exports carry the tracks' sound,
+mixed the same way (see Motion as video and Motion as WebM video above); the desktop builds only.
 
 `motion.audio {path | data, name?, page?, start?}` adds a track (`data` is base64; `page` is the
 current page when left out; `start` in ms), `motion.audioUpdate {id, page?, start?, trimIn?,
@@ -3516,7 +3570,16 @@ turned off 0°.
   layers in it (the frame not selected) starts a marquee, as on the canvas; an empty frame
   is picked and dragged. Locked layers (selectable with `select.set`) get no handles and stay put
   when the rest of the selection is dragged. `select.all` / `select.inverse` skip hidden and locked
-  layers.
+  layers. `select.matching` (Alt+Cmd/Ctrl+A) selects every layer on the page with the name and
+  type of the first selected layer. `select.matchingVariants` (Q in design files; a board's Q is
+  the sticky tool) selects each selected layer inside a variant (a main component made inside a
+  variant included) and its match in every other variant of its set, so one edit reaches them all:
+  the layer of the same type at the same name path, or for a text layer still named by its
+  characters, the such text of the same text style (link, font, size, spacing, case, axes) in the
+  parent at the same name path that it pairs with by x and y (each text in one pair at most, the
+  pairing that moves the texts least in all, so rows a variant shifts together keep their
+  order), whatever it reads; a variant with no such text left for it adds none. It
+  is refused unless the first selected layer is inside a variant.
 - **Transform gestures**: with `pointer`, `shift` keeps proportions, `alt` resizes from the centre
   (both together too), dragging past the opposite edge flips (several layers mirror and flip);
   groups and several layers scale each layer along its own axes, keeping its rotation and flip;
