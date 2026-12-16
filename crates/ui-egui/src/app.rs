@@ -303,6 +303,13 @@ impl FigApp {
         motion::end_frame(self);
     }
 
+    /// The AI Assistant pane, outside the palettes.
+    fn assistant_pane(&mut self, ui: &mut egui::Ui) {
+        if self.assistant_open {
+            crate::assistant::side_pane(self, ui);
+        }
+    }
+
     fn frame_body(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         // Before anything reads the keys: the window's Escape, which the runtime routes to no
@@ -522,10 +529,7 @@ impl FigApp {
                 });
         }
         self.ui.right_panel_rect = None;
-        // The AI Assistant pane, outside the palettes.
-        if self.assistant_open {
-            crate::assistant::side_pane(self, ui);
-        }
+        self.assistant_pane(ui);
         self.ui.proto_editor_rect = None;
         self.ui.variant_preview.clear();
         // Set again only by a Design panel that draws the button, so another tab's press dismisses.
