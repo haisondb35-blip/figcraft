@@ -64,6 +64,7 @@ impl FigApp {
             monitors_ppp: None,
             restore: crate::restore::Restore::default(),
             pending_dialog: None,
+            dialog_front: None,
             ui_context: None,
             automation_roots: None,
             #[cfg(not(target_arch = "wasm32"))]
@@ -340,10 +341,15 @@ impl FigApp {
         crate::menus::poll_gif_export(self);
         #[cfg(not(target_arch = "wasm32"))]
         crate::design_paste::poll(self);
+        // An overlay background scrub whose row went away last frame is its own undo step before
+        // this frame's requests and keys edit or undo.
+        crate::proto_panel::finish_lost_scrub(self, &ctx, false);
         // Control requests run first so their results reflect this frame.
         crate::control::drain(self, &ctx);
         windows::requests(self, &ctx);
         selection_spacing::sync(self, &ctx);
+        // Before any click handler can change the file, page, selection or tab under it.
+        crate::right::paints::commit_range_opacity(self, ui);
         let doc_uid = self.session.ds().ok().map(|d| d.uid);
         let cur_sel = self.session.selection().to_vec();
         widgets::update_selection_snapshot(&ctx, doc_uid, cur_sel);
@@ -509,6 +515,7 @@ impl FigApp {
                         LeftTab::Plugins => i18n::tr("Plugins"),
                         LeftTab::Agent => i18n::tr("Agent"),
                         LeftTab::Icons => i18n::tr("Icons"),
+                        LeftTab::Shapes => i18n::tr("More shapes"),
                     };
                     a11y::region(&mut self.ui.nav, ui, a11y::Region::Layers, egui::accesskit::Role::Pane, label);
                     self.above_toolbar(ui, bar, layers::left_panel)
@@ -519,6 +526,7 @@ impl FigApp {
         if self.assistant_open {
             crate::assistant::side_pane(self, ui);
         }
+        self.ui.proto_editor_rect = None;
         self.ui.variant_preview.clear();
         // Set again only by a Design panel that draws the button, so another tab's press dismisses.
         self.ui.layout_settings_button = None;
@@ -604,6 +612,9 @@ impl FigApp {
             live::dialog_keys(self, &ctx);
             super::shortcuts_panel::keys(self, &ctx);
             dialogs::keys(self, &ctx);
+            // The editor may have closed under a scrub this frame (a press on the canvas), or the
+            // interface been hidden: the panels drew its row this frame if it still shows.
+            crate::proto_panel::finish_lost_scrub(self, &ctx, true);
             shortcuts::handle_input(self, &ctx, typing, paste, ime_input, field_save);
             menus::popups(self, &ctx);
             variable_ui::picker(self, &ctx);
