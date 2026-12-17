@@ -383,6 +383,21 @@ fn open_startup_files(app: &mut FigApp, files: &[String]) {
     }
 }
 
+/// The AI Assistant pane: it opens a channel of its own (its requests join `queue`), and each file's conversation is
+/// remembered in the folder all the Craft apps share.
+fn attach_assistant(fig: &mut FigApp, queue: &Arc<Mutex<Vec<ControlRequest>>>, ctx_slot: &Arc<Mutex<Option<egui::Context>>>) {
+    fig.assistant.use_memory(figcraft_ui_egui::assistant::Store::shared());
+    // Save chat with file: a .figcraft file's conversation goes into it as it is saved, and comes
+    // back when it is opened.
+    if fig.assistant.memory.is_some() {
+        figcraft_ui_egui::assistant::embed::install(&mut fig.assistant);
+    }
+    let (q, slot, events) = (queue.clone(), ctx_slot.clone(), fig.session.events.clone());
+    fig.assistant.starter = Some(Box::new(move |_ctx| {
+        control_server::start_for_assistant(q.clone(), slot.clone(), events.clone()).map(|port| (port, std::sync::mpsc::channel().1))
+    }));
+}
+
 /// Start the desktop editor with native services, confined file watching and the optional
 /// control channel; all document refreshes continue through the engine command interface.
 fn main() -> eframe::Result {
@@ -594,20 +609,7 @@ fn main() -> eframe::Result {
             }
         }
     }
-    // brian-local: the AI Assistant pane opens a channel of its own (its requests join the same
-    // queue), and each file's conversation is remembered in the folder all the Craft apps share.
-    fig.assistant.use_memory(figcraft_ui_egui::assistant::Store::shared());
-    // Save chat with file: a .figcraft file's conversation goes into it as it is saved, and comes
-    // back when it is opened.
-    if fig.assistant.memory.is_some() {
-        figcraft_ui_egui::assistant::embed::install(&mut fig.assistant);
-    }
-    {
-        let (q, slot, events) = (queue.clone(), ctx_slot.clone(), fig.session.events.clone());
-        fig.assistant.starter = Some(Box::new(move |_ctx| {
-            control_server::start_for_assistant(q.clone(), slot.clone(), events.clone()).map(|port| (port, std::sync::mpsc::channel().1))
-        }));
-    }
+    attach_assistant(&mut fig, &queue, &ctx_slot);
     let (agent_queue, agent_slot) = (queue.clone(), ctx_slot.clone());
     // Only a `--control` server that started manages the channel; one that failed leaves the window
     // to the launcher's switch.
