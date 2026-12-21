@@ -367,6 +367,7 @@ impl FigApp {
                         self.ui.home = false;
                         let mut pane = present::Pane::new(start, &self.session);
                         pane.window = r.data.get("window").and_then(Value::as_bool).unwrap_or(false);
+                        pane.set_follow(r.data.get("follow").and_then(Value::as_bool).unwrap_or(false));
                         self.ui.preview = Some(pane);
                     }
                 }
