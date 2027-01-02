@@ -15,12 +15,22 @@ pub mod field_math;
 pub mod field_wheel;
 pub mod font_preview;
 pub(crate) mod plugin_tile;
+pub(crate) mod rounded;
 pub mod style_picker;
 pub mod video_fill;
 
 pub const ROW_H: f32 = 32.0;
 pub const FIELD_H: f32 = 24.0;
 pub const PAD: f32 = 16.0;
+/// Vertical padding below a section divider: `12 pt` plus the `~4 pt` above an `11 pt` title
+/// inside [`SECTION_HEADER_H`] (`16 pt`) puts the title `16 pt` below the rule.
+pub const SECTION_PAD: f32 = 12.0;
+/// Vertical padding above a section divider after populated content: `12 pt` plus a `32 pt` row's
+/// `4 pt` bottom inset puts the last `24 pt` field `16 pt` above the rule, matching the `16 pt` top.
+pub const SECTION_PAD_BOTTOM: f32 = 12.0;
+/// Height of a panel section header band: `16 pt` leaves `~4 pt` below the title so a `32 pt` row
+/// (`4 pt` top inset) or `13 pt` sublabel sits `8 pt` below the title.
+pub const SECTION_HEADER_H: f32 = 16.0;
 /// A section's right margin: 8. The panel's grid is `16 | 88 | 8 | 88 | 8 | 24 | 8`: a 240 pt
 /// panel, its content 16 in from the left and 8 from the right, two 88 pt columns, an 8 pt gutter
 /// between them and 8 + 24 + 8 for the buttons at a row's end. FigCraft's own: the columns are
@@ -1087,6 +1097,54 @@ fn finish_number_edit(ui: &mut Ui, id: Id, text: &str, value: Option<f64>, suffi
     changed.then(|| typed_number(text, value, suffix, empty)).flatten()
 }
 
+/// Take and clear a pending number-field draft if its document/selection and value owner still
+/// match and it differs from the field's `"kept"` display text, parsing it with the shared numeric
+/// parser (supporting relative edits, decimal commas, and arithmetic). Returns `None` when no
+/// draft exists, when the owner no longer matches, when the text was untouched, or when it cannot
+/// be parsed.
+pub(crate) fn take_number_draft(ctx: &egui::Context, id: Id, current: f64, suffix: &str) -> Option<f64> {
+    let text = ctx.data(|d| d.get_temp::<String>(id.with("editing")))?;
+    let kept = ctx.data(|d| d.get_temp::<String>(id.with("kept"))).unwrap_or_default();
+    let cur_snap: Option<SelectionSnapshot> = ctx.data(|d| d.get_temp(egui::Id::unique("app_current_selection")));
+    let owner_snap: Option<SelectionSnapshot> = ctx.data(|d| d.get_temp(id.with("owner_sel")));
+    let owner_val: Option<Option<f64>> = ctx.data(|d| d.get_temp(id.with("owner_val")));
+    forget_field_draft(ctx, id);
+    let selection_changed = matches!((&cur_snap, &owner_snap), (Some(cur), Some(owner)) if cur != owner);
+    let value_changed = owner_val.is_some_and(|was| was != Some(current));
+    if selection_changed || value_changed {
+        ctx.memory_mut(|m| m.surrender_focus(id.with("te")));
+        return None;
+    }
+    if text == kept {
+        return None;
+    }
+    match typed_number(&text, Some(current), suffix, Empty::Text(""))? {
+        Edit::All(FieldEdit::Set(v)) => Some(v),
+        _ => None,
+    }
+}
+
+/// Take and clear a pending text-field draft if its document/selection and string owner still
+/// match `current` and the text changed. Returns `None` when no draft exists, when the owner no
+/// longer matches, or when the draft is unchanged.
+pub(crate) fn take_text_draft(ctx: &egui::Context, id: Id, current: &str) -> Option<String> {
+    let text = ctx.data(|d| d.get_temp::<String>(id.with("editing")))?;
+    let cur_snap: Option<SelectionSnapshot> = ctx.data(|d| d.get_temp(egui::Id::unique("app_current_selection")));
+    let owner_snap: Option<SelectionSnapshot> = ctx.data(|d| d.get_temp(id.with("owner_sel")));
+    let owner_text: Option<String> = ctx.data(|d| d.get_temp(id.with("owner_text")));
+    forget_field_draft(ctx, id);
+    let selection_changed = matches!((&cur_snap, &owner_snap), (Some(cur), Some(owner)) if cur != owner);
+    let value_changed = owner_text.as_deref().is_some_and(|t| t != current);
+    if selection_changed || value_changed {
+        ctx.memory_mut(|m| m.surrender_focus(id.with("te")));
+        return None;
+    }
+    if text == current {
+        return None;
+    }
+    Some(text)
+}
+
 /// Commit the focused number field when a press lands outside it, before the click's handler can
 /// remove it from this frame's layout (another layer, page, file or tab).
 pub(crate) fn commit_number_draft(ui: &mut Ui, id: Id, value: impl FnOnce() -> Option<f64>, suffix: &str) -> Option<Edit> {
@@ -1199,10 +1257,13 @@ pub(crate) fn replay_typing(text: String, cursor: Option<(usize, usize)>, events
 pub fn forget_field_draft(ctx: &egui::Context, id: Id) {
     ctx.data_mut(|d| {
         d.remove::<String>(id.with("editing"));
+        d.remove::<String>(id.with("kept"));
         d.remove::<SelectionSnapshot>(id.with("owner_sel"));
         d.remove::<Option<f64>>(id.with("owner_val"));
         d.remove::<Option<f64>>(id.with("adopt"));
         d.remove::<String>(id.with("owner_text"));
+        d.remove::<bool>(id.with("selectall"));
+        d.remove::<bool>(id.with("edited"));
     });
 }
 
@@ -1783,14 +1844,14 @@ pub fn section_header_resp(ui: &mut Ui, title: &str, buttons: &[(Icon, &str)], d
     let t = Tokens::get(ui.ctx());
     let rtl = rtl(ui);
     let w = ui.available_width();
-    let (rect, resp) = ui.allocate_exact_size(vec2(w, 40.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, SECTION_HEADER_H), Sense::click());
     // Only an empty section's header acts as its `+` button; elsewhere it is a right-click target
     // alone, so it keeps the normal cursor.
     if resp.hovered() && !dim {
         ui.ctx().set_cursor_icon(egui::CursorIcon::Default);
     }
     ui.painter().text(
-        pos2(flip_x(rtl, rect, rect.min.x + PAD), rect.center().y),
+        pos2(flip_x(rtl, rect, rect.min.x + PAD), rect.center().y - 0.5),
         if rtl { Align2::RIGHT_CENTER } else { Align2::LEFT_CENTER },
         title,
         semibold(11.0),
@@ -1814,7 +1875,20 @@ pub fn section_header_resp(ui: &mut Ui, title: &str, buttons: &[(Icon, &str)], d
     if out.is_none() && dim && resp.clicked() {
         out = buttons.iter().position(|(icon, _)| *icon == Icon::Plus);
     }
+    mark_section_header(ui, rect.max.y);
     (out, resp)
+}
+
+fn section_header_bottom_id(ui: &Ui) -> Id {
+    Id::unique("figcraft_section_header_bottom").with(ui.layer_id())
+}
+
+/// Record a custom header's bottom y so the next [`section_separator`] can tell whether the
+/// section stayed empty (centered `8 pt` bottom) or had rows below it (`12 pt` bottom to match
+/// the `16 pt` optical top margin).
+pub fn mark_section_header(ui: &mut Ui, bottom_y: f32) {
+    let id = section_header_bottom_id(ui);
+    ui.data_mut(|d| d.insert_temp(id, bottom_y));
 }
 
 /// Runs `add` as the group of buttons at a row's right end: two 24 pt buttons 4 pt apart, the last
@@ -1921,6 +1995,28 @@ pub fn separator(ui: &mut Ui) {
     ui.painter().line_segment([rect.left_center(), rect.right_center()], Stroke::new(1.0, t.border));
 }
 
+/// A panel section divider: [`SECTION_PAD`] + `2 pt` (`14 pt`) above the `1 pt` rule after an
+/// empty header (centering empty sections optically at `~16 pt` top and bottom), or
+/// [`SECTION_PAD_BOTTOM`] (`12 pt`) after populated content (so a `32 pt` row's `4 pt` inset +
+/// `12 pt` = `16 pt`, matching the `16 pt` optical top above the next section's title), and
+/// [`SECTION_PAD`] (`12 pt`) below the rule.
+pub fn section_separator(ui: &mut Ui) {
+    let t = Tokens::get(ui.ctx());
+    let id = section_header_bottom_id(ui);
+    let empty = ui
+        .data_mut(|d| {
+            let prev = d.get_temp::<f32>(id);
+            d.remove::<f32>(id);
+            prev
+        })
+        .is_some_and(|y| ui.cursor().top() <= y + 0.5);
+    let above = if empty { SECTION_PAD + 2.0 } else { SECTION_PAD_BOTTOM };
+    let w = ui.available_width();
+    let (rect, _) = ui.allocate_exact_size(vec2(w, above + 1.0 + SECTION_PAD), Sense::hover());
+    let y = rect.min.y + above + 0.5;
+    ui.painter().line_segment([pos2(rect.min.x, y), pos2(rect.max.x, y)], Stroke::new(1.0, t.border));
+}
+
 /// Paint a checkerboard (transparency) in `rect`.
 pub fn checker(painter: &egui::Painter, rect: Rect, cell: f32) {
     painter.rect_filled(rect, CornerRadius::ZERO, Color32::WHITE);
@@ -1933,6 +2029,39 @@ pub fn checker(painter: &egui::Painter, rect: Rect, cell: f32) {
             }
             let r = Rect::from_min_size(pos2(rect.min.x + x as f32 * cell, rect.min.y + y as f32 * cell), vec2(cell, cell)).intersect(rect);
             painter.rect_filled(r, CornerRadius::ZERO, Color32::from_gray(0xE6));
+        }
+    }
+}
+
+/// Paint a checkerboard (transparency) clipped to the rounded rectangle `(rect, radius)`.
+pub fn checker_rounded(painter: &egui::Painter, rect: Rect, cell: f32, radius: f32) {
+    let r = radius.clamp(0.0, rect.width().min(rect.height()) * 0.5);
+    if r <= 1e-4 {
+        checker(&painter.with_clip_rect(rect), rect, cell);
+        return;
+    }
+    painter.rect_filled(rect, CornerRadius::same(r.round() as u8), Color32::WHITE);
+    let clip = rounded::rounded_rect_points(rect, r);
+    let gray = Color32::from_gray(0xE6);
+    let nx = (rect.width() / cell).ceil() as i32;
+    let ny = (rect.height() / cell).ceil() as i32;
+    for y in 0..ny {
+        for x in 0..nx {
+            if (x + y) % 2 == 0 {
+                continue;
+            }
+            let sub = Rect::from_min_size(pos2(rect.min.x + x as f32 * cell, rect.min.y + y as f32 * cell), vec2(cell, cell)).intersect(rect);
+            if !sub.is_positive() {
+                continue;
+            }
+            if rounded::touches_corner(sub, rect, r) {
+                let pts = rounded::clip_rect_against_poly(sub, &clip);
+                if pts.len() >= 3 {
+                    painter.add(egui::Shape::convex_polygon(pts, gray, Stroke::NONE));
+                }
+            } else {
+                painter.rect_filled(sub, CornerRadius::ZERO, gray);
+            }
         }
     }
 }
@@ -2129,35 +2258,37 @@ pub fn paint_name(paint: &figcraft_color::Paint) -> String {
 pub fn paint_swatch(painter: &egui::Painter, rect: Rect, paint: &figcraft_color::Paint) {
     let t = Tokens::get(painter.ctx());
     use figcraft_color::PaintKind;
-    let clip = painter.with_clip_rect(rect);
-    checker(&clip, rect, rect.width() / 4.0);
+    const R: u8 = 2;
+    let radius = CornerRadius::same(R);
     match &paint.kind {
         PaintKind::Solid { color } => {
             // Left half opaque, right half with alpha (like Figma's swatches).
             let c = crate::theme::doc_c32(painter.ctx(), color.with_alpha(color.a * paint.opacity));
             let opaque = crate::theme::doc_c32(painter.ctx(), color.with_alpha(1.0));
-            clip.rect_filled(Rect::from_min_max(rect.min, pos2(rect.center().x, rect.max.y)), CornerRadius::ZERO, opaque);
-            clip.rect_filled(Rect::from_min_max(pos2(rect.center().x, rect.min.y), rect.max), CornerRadius::ZERO, c);
-            if paint.opacity >= 0.999 && color.a >= 0.999 {
-                clip.rect_filled(rect, CornerRadius::ZERO, opaque);
+            let is_opaque = paint.opacity >= 0.999 && color.a >= 0.999;
+            if !is_opaque {
+                checker_rounded(painter, rect, rect.width() / 4.0, f32::from(R));
+            }
+            let left_r = CornerRadius { nw: R, sw: R, ne: 0, se: 0 };
+            let right_r = CornerRadius { nw: 0, sw: 0, ne: R, se: R };
+            painter.rect_filled(Rect::from_min_max(rect.min, pos2(rect.center().x, rect.max.y)), left_r, opaque);
+            painter.rect_filled(Rect::from_min_max(pos2(rect.center().x, rect.min.y), rect.max), right_r, c);
+            if is_opaque {
+                painter.rect_filled(rect, radius, opaque);
             }
         }
         PaintKind::Gradient(g) => {
-            let n = 16;
-            for i in 0..n {
-                let c = crate::theme::doc_c32(painter.ctx(), g.sample(i as f32 / (n - 1) as f32));
-                let x0 = rect.min.x + rect.width() * i as f32 / n as f32;
-                let x1 = rect.min.x + rect.width() * (i + 1) as f32 / n as f32;
-                clip.rect_filled(Rect::from_min_max(pos2(x0, rect.min.y), pos2(x1, rect.max.y)), CornerRadius::ZERO, c);
-            }
+            checker_rounded(painter, rect, rect.width() / 4.0, f32::from(R));
+            let mesh = rounded::gradient_strip_mesh(rect, f32::from(R), 16, |u| crate::theme::doc_c32(painter.ctx(), g.sample(u)));
+            painter.add(mesh);
         }
         PaintKind::Image(_) | PaintKind::Pattern(_) => {
             let icon = if matches!(paint.kind, PaintKind::Image(_)) { Icon::Image } else { Icon::ViewGrid };
-            clip.rect_filled(rect, CornerRadius::ZERO, Color32::from_gray(0xB3));
-            icons::paint(&clip, rect.shrink(2.0), icon, Color32::WHITE);
+            painter.rect_filled(rect, radius, Color32::from_gray(0xB3));
+            icons::paint(painter, rect.shrink(2.0), icon, Color32::WHITE);
         }
     }
-    painter.rect_stroke(rect, CornerRadius::same(2), Stroke::new(1.0, t.border), StrokeKind::Inside);
+    painter.rect_stroke(rect, radius, Stroke::new(1.0, t.border), StrokeKind::Inside);
 }
 
 /// A small checkbox with label.
@@ -2435,7 +2566,7 @@ pub fn note(ui: &mut Ui, text: &str, color: Color32) {
 pub fn sublabels(ui: &mut Ui, a: &str, b: Option<&str>) {
     let t = Tokens::get(ui.ctx());
     let w = ui.available_width();
-    let (r, _) = ui.allocate_exact_size(vec2(w, 12.0), Sense::hover());
+    let (r, _) = ui.allocate_exact_size(vec2(w, 13.0), Sense::hover());
     let col = col_width(w);
     // Each label fits its column on one line (long translations end with an ellipsis, in full on hover).
     let a_w = if b.is_some() { col } else { w - PAD - PAD_RIGHT };
@@ -2467,5 +2598,191 @@ mod step_tests {
         assert!(stored_from_step(None, 4.66, 4.7, Some(1)));
         assert!(!stored_from_step(Some(0.0), 4.66, 4.8, Some(1)));
         assert!(!stored_from_step(Some(0.0), 4.66, 4.7, None));
+    }
+}
+
+#[cfg(test)]
+mod section_spacing_tests {
+    use figcraft_engine::Session;
+    use serde_json::json;
+
+    use crate::layers_drag_tests::Ui;
+    use crate::live_tests::flat;
+    use crate::theme::Tokens;
+
+    fn right_panel_dividers(shapes: &[egui::Shape], min_x: f32) -> Vec<f32> {
+        let mut ys: Vec<f32> = shapes
+            .iter()
+            .filter_map(|s| match s {
+                egui::Shape::LineSegment { points: [a, b], .. } if (a.y - b.y).abs() < 0.5 && a.x >= min_x && (b.x - a.x).abs() >= 180.0 => Some(a.y),
+                _ => None,
+            })
+            .collect();
+        ys.sort_by(f32::total_cmp);
+        ys.dedup_by(|a, b| (*a - *b).abs() < 0.5);
+        ys
+    }
+
+    fn text_rect(shapes: &[egui::Shape], min_x: f32, label: &str) -> egui::Rect {
+        shapes
+            .iter()
+            .find_map(|s| match s {
+                egui::Shape::Text(t) if t.pos.x >= min_x && t.galley.text() == label => Some(t.galley.rect.translate(t.pos.to_vec2())),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("missing text {label:?} in right panel"))
+    }
+
+    #[test]
+    fn populated_and_empty_inspector_sections_have_balanced_margins() {
+        let mut s = Session::new();
+        let id =
+            s.execute("node.create", &json!({"type": "rectangle", "x": 0, "y": 0, "width": 100, "height": 100})).unwrap()["id"].as_u64().unwrap();
+        s.execute("select.set", &json!({"ids": [id]})).unwrap();
+        let mut u = Ui::new(s);
+        let shapes = flat(&u.frame_output(vec![]).shapes);
+        let t = Tokens::get(&u.ctx);
+
+        // Right panel sits on the right edge of the 1440pt viewport.
+        let min_x = 1180.0;
+        let divs = right_panel_dividers(&shapes, min_x);
+
+        // Populated section: Fill (has one default fill row).
+        let fill_hdr = text_rect(&shapes, min_x, "Fill");
+        let div_above_fill = *divs.iter().rev().find(|&&y| y < fill_hdr.min.y).expect("divider above Fill");
+        let div_below_fill = *divs.iter().find(|&&y| y > fill_hdr.max.y).expect("divider below Fill");
+        let fill_row_bottom = shapes
+            .iter()
+            .filter_map(|sh| match sh {
+                egui::Shape::Rect(r)
+                    if r.fill == t.field && r.rect.min.x >= min_x && r.rect.min.y > fill_hdr.min.y && r.rect.max.y < div_below_fill =>
+                {
+                    Some(r.rect.max.y)
+                }
+                _ => None,
+            })
+            .fold(f32::NEG_INFINITY, f32::max);
+        assert!(fill_row_bottom.is_finite(), "Fill section should render a field row");
+
+        let fill_top_gap = fill_hdr.min.y - div_above_fill;
+        let fill_bottom_gap = div_below_fill - fill_row_bottom;
+        assert!(
+            (fill_top_gap - fill_bottom_gap).abs() <= 3.0,
+            "Fill top ({fill_top_gap:.1}pt) and bottom ({fill_bottom_gap:.1}pt) margins should stay balanced"
+        );
+        assert!(fill_bottom_gap >= 14.0, "Fill bottom margin ({fill_bottom_gap:.1}pt) should not collapse");
+
+        // Empty section: Stroke (no strokes on a fresh rectangle).
+        let stroke_hdr = text_rect(&shapes, min_x, "Stroke");
+        let div_above_stroke = *divs.iter().rev().find(|&&y| y < stroke_hdr.min.y).expect("divider above Stroke");
+        let div_below_stroke = *divs.iter().find(|&&y| y > stroke_hdr.max.y).expect("divider below Stroke");
+        let stroke_top_gap = stroke_hdr.min.y - div_above_stroke;
+        let stroke_bottom_gap = div_below_stroke - stroke_hdr.max.y;
+        assert!(
+            (stroke_top_gap - stroke_bottom_gap).abs() <= 3.0,
+            "Empty Stroke top ({stroke_top_gap:.1}pt) and bottom ({stroke_bottom_gap:.1}pt) margins should stay balanced"
+        );
+    }
+
+    #[test]
+    fn video_filled_top_level_rectangle_has_single_divider_before_video_playback() {
+        let mut s = Session::new();
+        let id =
+            s.execute("node.create", &json!({"type": "rectangle", "x": 0, "y": 0, "width": 100, "height": 100})).unwrap()["id"].as_u64().unwrap();
+        s.execute("select.set", &json!({"ids": [id]})).unwrap();
+        let doc = s.doc_mut().unwrap();
+        let clip = figcraft_format::add_image(doc, figcraft_format::video::test_clip(&[30, 220]).unwrap()).unwrap().0;
+        doc.get_mut(figcraft_doc::NodeId(id)).unwrap().fills = vec![figcraft_color::Paint::image(clip, figcraft_color::ImageScaleMode::Fill)];
+        let mut u = Ui::new(s);
+        u.app.ui.right_tab = crate::state::RightTab::Prototype;
+        let shapes = flat(&u.frame_output(vec![]).shapes);
+        let min_x = 1180.0;
+        let divs = right_panel_dividers(&shapes, min_x);
+        let interactions = text_rect(&shapes, min_x, "Interactions");
+        let playback = text_rect(&shapes, min_x, "Video playback");
+        let between: Vec<f32> = divs.into_iter().filter(|&y| y > interactions.max.y && y < playback.min.y).collect();
+        assert_eq!(between.len(), 1, "expected a single divider between Interactions and Video playback, got {between:?}");
+    }
+
+    #[test]
+    fn instance_heading_matches_shared_section_top_gap() {
+        let mut s = Session::new();
+        let rect = s.execute("node.create", &json!({"type": "frame", "x": 0, "y": 0, "width": 100, "height": 40})).unwrap()["id"].as_u64().unwrap();
+        let comp = s.execute("component.create", &json!({"ids": [rect]})).unwrap()["id"].as_u64().unwrap();
+        let inst = s.execute("instance.create", &json!({"component": comp, "x": 200, "y": 0})).unwrap()["id"].as_u64().unwrap();
+        s.execute("select.set", &json!({"ids": [inst]})).unwrap();
+        let mut u = Ui::new(s);
+        let shapes = flat(&u.frame_output(vec![]).shapes);
+        let min_x = 1180.0;
+        let divs = right_panel_dividers(&shapes, min_x);
+
+        let pos_hdr = text_rect(&shapes, min_x, "Position");
+        let div_above_pos = *divs.iter().rev().find(|&&y| y < pos_hdr.min.y).expect("divider above Position");
+        let pos_top_gap = pos_hdr.min.y - div_above_pos;
+
+        // The top selection header also reads "Instance"; the section header is the lower one.
+        let mut inst_rects: Vec<egui::Rect> = shapes
+            .iter()
+            .filter_map(|s| match s {
+                egui::Shape::Text(t) if t.pos.x >= min_x && t.galley.text() == "Instance" => Some(t.galley.rect.translate(t.pos.to_vec2())),
+                _ => None,
+            })
+            .collect();
+        inst_rects.sort_by(|a, b| a.min.y.total_cmp(&b.min.y));
+        assert!(inst_rects.len() >= 2, "expected both selection header and Instance section header, got {inst_rects:?}");
+        let inst_hdr = *inst_rects.last().unwrap();
+        let div_above_inst = *divs.iter().rev().find(|&&y| y < inst_hdr.min.y).expect("divider above Instance");
+        let inst_top_gap = inst_hdr.min.y - div_above_inst;
+
+        assert!((inst_top_gap - pos_top_gap).abs() <= 0.5, "Instance top gap ({inst_top_gap:.1}pt) should match Position ({pos_top_gap:.1}pt)");
+    }
+
+    #[test]
+    fn markdown_heading_to_field_gap_matches_standard_section() {
+        let mut s = Session::new();
+        let doc_id = s.execute("node.create", &json!({"type": "document", "markdown": "# Heading\n\nBody"})).unwrap()["id"].as_u64().unwrap();
+        let rect_id =
+            s.execute("node.create", &json!({"type": "rectangle", "x": 0, "y": 0, "width": 100, "height": 100})).unwrap()["id"].as_u64().unwrap();
+
+        s.execute("select.set", &json!({"ids": [doc_id]})).unwrap();
+        let mut u = Ui::new(s);
+        let md_shapes = flat(&u.frame_output(vec![]).shapes);
+        let t = Tokens::get(&u.ctx);
+        let min_x = 1180.0;
+        let md_divs = right_panel_dividers(&md_shapes, min_x);
+        let md_hdr = text_rect(&md_shapes, min_x, "Markdown");
+        let div_below_md = *md_divs.iter().find(|&&y| y > md_hdr.max.y).expect("divider below Markdown");
+        let md_field_top = md_shapes
+            .iter()
+            .filter_map(|sh| match sh {
+                egui::Shape::Rect(r) if r.fill == t.field && r.rect.min.x >= min_x && r.rect.min.y > md_hdr.min.y && r.rect.max.y < div_below_md => {
+                    Some(r.rect.min.y)
+                }
+                _ => None,
+            })
+            .fold(f32::INFINITY, f32::min);
+        assert!(md_field_top.is_finite(), "Markdown section should render a field");
+
+        u.app.session.execute("select.set", &json!({"ids": [rect_id]})).unwrap();
+        let rect_shapes = flat(&u.frame_output(vec![]).shapes);
+        let rect_divs = right_panel_dividers(&rect_shapes, min_x);
+        let fill_hdr = text_rect(&rect_shapes, min_x, "Fill");
+        let div_below_fill = *rect_divs.iter().find(|&&y| y > fill_hdr.max.y).expect("divider below Fill");
+        let fill_field_top = rect_shapes
+            .iter()
+            .filter_map(|sh| match sh {
+                egui::Shape::Rect(r)
+                    if r.fill == t.field && r.rect.min.x >= min_x && r.rect.min.y > fill_hdr.min.y && r.rect.max.y < div_below_fill =>
+                {
+                    Some(r.rect.min.y)
+                }
+                _ => None,
+            })
+            .fold(f32::INFINITY, f32::min);
+        assert!(fill_field_top.is_finite(), "Fill section should render a field");
+
+        let md_gap = md_field_top - md_hdr.max.y;
+        let fill_gap = fill_field_top - fill_hdr.max.y;
+        assert!((md_gap - fill_gap).abs() <= 1.0, "Markdown heading-to-field gap ({md_gap:.1}pt) should match Fill ({fill_gap:.1}pt)");
     }
 }
